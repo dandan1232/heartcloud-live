@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import HeartWordCloud from '../components/HeartWordCloud';
 import {
   wsClient,
@@ -9,24 +9,37 @@ import {
   switchPage,
   clearPage
 } from '../lib/realtime';
-import { calculateWordFrequency } from '../lib/wordUtils';
+import { classroomSnapshot, frequencyCsv } from '../lib/wordUtils';
 
 function ScreenPage() {
   const [activePageId, setActivePageId] = useState(null);
   const [pages, setPages] = useState([]);
   const [submissions, setSubmissions] = useState([]);
-  const [wordCloudData, setWordCloudData] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState('');
 
   const activePageIdRef = useRef(null);
-  const submissionsRef = useRef([]);
+  const requestVersion = useRef(0);
+  const cloud = useRef(null);
 
-  useEffect(() => {
-    activePageIdRef.current = activePageId;
-  }, [activePageId]);
-
-  useEffect(() => {
-    submissionsRef.current = submissions;
-  }, [submissions]);
+  const loadPage = useCallback(async pageId => {
+    const version = ++requestVersion.current;
+    activePageIdRef.current = pageId;
+    setActivePageId(pageId);
+    setSubmissions([]);
+    setLoading(true);
+    setMessage('');
+    try {
+      const rows = await fetchSubmissions(pageId);
+      if (version !== requestVersion.current) return;
+      if (!Array.isArray(rows)) throw new Error('Invalid page data');
+      // Keep arrivals received over WebSocket while the page was loading.
+      setSubmissions(live => [...new Map([...rows, ...live].map(item => [item.id, item])).values()]);
+      setLoading(false);
+    } catch {
+      if (version === requestVersion.current) setMessage('当前页加载失败，请重新选择该页再导出。');
+    }
+  }, []);
 
   const handleNewSubmission = useCallback((submission) => {
     if (submission.page_id === activePageIdRef.current) {
@@ -38,35 +51,31 @@ function ScreenPage() {
   }, []);
 
   const handlePageChanged = useCallback((data) => {
-    setActivePageId(data.active_page_id);
+    loadPage(data.active_page_id);
     if (data.page) {
       setPages(prev => {
         if (prev.find(p => p.id === data.page.id)) return prev;
         return [...prev, data.page];
       });
     }
-    fetchSubmissions(data.active_page_id).then(submissionsRes => {
-      setSubmissions(submissionsRes);
-    });
-  }, []);
+  }, [loadPage]);
 
   const handleInit = useCallback((data) => {
-    setActivePageId(data.active_page_id);
     setPages(data.pages);
-    if (data.active_page_id) {
-      fetchSubmissions(data.active_page_id).then(submissionsRes => {
-        setSubmissions(submissionsRes);
-      });
-    }
-  }, []);
+    loadPage(data.active_page_id);
+  }, [loadPage]);
 
   const handlePageCleared = useCallback((data) => {
     if (data.page_id === activePageIdRef.current) {
+      requestVersion.current++;
       setSubmissions([]);
+      setLoading(false);
+      setMessage('');
     }
   }, []);
 
   useEffect(() => {
+    const initialVersion = requestVersion.current;
     const initData = async () => {
       try {
         const [activePageRes, pagesRes] = await Promise.all([
@@ -74,13 +83,9 @@ function ScreenPage() {
           fetchPages()
         ]);
 
-        setActivePageId(activePageRes.active_page_id);
+        if (initialVersion !== requestVersion.current) return;
         setPages(pagesRes);
-
-        if (activePageRes.active_page_id) {
-          const submissionsRes = await fetchSubmissions(activePageRes.active_page_id);
-          setSubmissions(submissionsRes);
-        }
+        loadPage(activePageRes.active_page_id);
       } catch (error) {
         console.error('Failed to initialize data:', error);
       }
@@ -96,25 +101,14 @@ function ScreenPage() {
     wsClient.on('page_cleared', handlePageCleared);
 
     return () => {
+      requestVersion.current++;
       wsClient.off('new_submission', handleNewSubmission);
       wsClient.off('page_changed', handlePageChanged);
       wsClient.off('init', handleInit);
       wsClient.off('page_cleared', handlePageCleared);
       wsClient.disconnect();
     };
-  }, []);
-
-  useEffect(() => {
-    if (activePageId) {
-      fetchSubmissions(activePageId).then(submissionsRes => {
-        setSubmissions(submissionsRes);
-      });
-    }
-  }, [activePageId]);
-
-  useEffect(() => {
-    setWordCloudData(calculateWordFrequency(submissions));
-  }, [submissions]);
+  }, [loadPage, handleNewSubmission, handlePageChanged, handleInit, handlePageCleared]);
 
   const handleNewPage = async () => {
     try {
@@ -141,8 +135,33 @@ function ScreenPage() {
   };
 
   const activePage = pages.find(p => p.id === activePageId);
-  const totalSubmissions = submissions.length;
-  const uniqueWords = new Set(submissions.map(s => s.word)).size;
+  const { total: totalSubmissions, words: wordCloudData } = useMemo(
+    () => classroomSnapshot(submissions, activePageId), [submissions, activePageId]
+  );
+  const canExport = activePage && !loading && wordCloudData.length > 0;
+
+  function exportPage(format) {
+    if (!canExport || activePageIdRef.current !== activePageId) return;
+    const csv = format === 'csv';
+    const link = document.createElement('a');
+    let url;
+    try {
+      url = csv ? URL.createObjectURL(new Blob([frequencyCsv(wordCloudData)], { type: 'text/csv;charset=utf-8' }))
+        : cloud.current?.image();
+      if (!url) {
+        setMessage('词云正在绘制，请稍后再导出。');
+        return;
+      }
+      link.href = url;
+      link.download = `第${activePage.page_no}页-${csv ? '词频' : '词云'}.${format}`;
+      link.click();
+      setMessage(`已请求下载第 ${activePage.page_no} 页的${csv ? '匿名词频表' : '词云图片'}。`);
+    } catch {
+      setMessage('导出失败，请稍后重试。');
+    } finally {
+      if (csv && url) setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  }
 
   return (
     <div className="screen-page">
@@ -160,7 +179,7 @@ function ScreenPage() {
           </div>
           <div className="stat-item">
             <div className="stat-label">不同词语</div>
-            <div className="stat-value">{uniqueWords}</div>
+            <div className="stat-value">{wordCloudData.length}</div>
           </div>
         </div>
 
@@ -186,12 +205,18 @@ function ScreenPage() {
         ))}
       </div>
 
+      <div className="screen-export">
+        <button disabled={!canExport} onClick={() => exportPage('png')}>导出词云图片</button>
+        <button disabled={!canExport} onClick={() => exportPage('csv')}>导出匿名词频表</button>
+        <span role="status">{message || '只导出当前页，词频表仅含词语和次数。'}</span>
+      </div>
+
       <div className="wordcloud-container">
         {wordCloudData.length > 0 ? (
-          <HeartWordCloud data={wordCloudData} />
+          <HeartWordCloud key={activePageId} ref={cloud} data={wordCloudData} />
         ) : (
           <div className="wordcloud-empty">
-            等待学生提交...
+            {loading && !message ? '正在加载当前页…' : '等待学生提交...'}
           </div>
         )}
       </div>

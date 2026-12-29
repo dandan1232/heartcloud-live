@@ -16,6 +16,18 @@ export function calculateWordFrequency(submissions) {
   }));
 }
 
+export function classroomSnapshot(submissions, pageId) {
+  const selected = submissions.filter(item => pageId && item.page_id === pageId && validateWord(item.word).valid);
+  const words = calculateWordFrequency(selected)
+    .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name, 'zh-CN'));
+  return { total: selected.length, words };
+}
+
+export function frequencyCsv(words) {
+  // Only validated Chinese words and aggregate counts reach the downloaded file.
+  return '\uFEFF词语,次数\r\n' + words.map(({ name, value }) => name + ',' + value).join('\r\n') + '\r\n';
+}
+
 export function validateWord(word) {
   if (!word || word.length === 0) {
     return { valid: false, message: '请输入中文词语' };

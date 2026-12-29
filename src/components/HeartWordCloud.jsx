@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as echarts from 'echarts';
 import 'echarts-wordcloud';
 
@@ -68,10 +68,19 @@ function createHeartMaskImage(width, height) {
   return canvas;
 }
 
-function HeartWordCloud({ data }) {
+const HeartWordCloud = forwardRef(function HeartWordCloud({ data }, ref) {
   const chartRef = useRef(null);
   const chartInstance = useRef(null);
   const maskImageRef = useRef(null);
+  const currentData = useRef(data);
+
+  useImperativeHandle(ref, () => ({
+    image() {
+      const chart = chartInstance.current;
+      if (!chart || currentData.current !== data || !chart.getZr().storage.getDisplayList().length) return null;
+      return chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#fff' });
+    }
+  }), [data]);
 
   useEffect(() => {
     if (chartRef.current) {
@@ -87,8 +96,8 @@ function HeartWordCloud({ data }) {
           const w = chartRef.current.clientWidth;
           const h = chartRef.current.clientHeight;
           maskImageRef.current = createHeartMaskImage(w, h);
-          if (chartInstance.current && data && data.length > 0) {
-            updateChart(data);
+          if (chartInstance.current && currentData.current.length > 0) {
+            updateChart(currentData.current);
           }
         }
       };
@@ -144,6 +153,7 @@ function HeartWordCloud({ data }) {
   }
 
   useEffect(() => {
+    currentData.current = data;
     if (chartInstance.current && data && data.length > 0) {
       updateChart(data);
     } else if (chartInstance.current) {
@@ -161,6 +171,6 @@ function HeartWordCloud({ data }) {
       }}
     />
   );
-}
+});
 
 export default HeartWordCloud;

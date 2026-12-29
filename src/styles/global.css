@@ -240,6 +240,32 @@ body {
   box-shadow: 0 6px 20px rgba(255, 59, 48, 0.5);
 }
 
+.screen-export {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+  color: #6d494a;
+  font-size: 0.95rem;
+}
+
+.screen-export button {
+  padding: 10px 16px;
+  min-height: 44px;
+  background: white;
+  color: #a32346;
+  border: 1px solid #ca6a81;
+  border-radius: 24px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.screen-export button:enabled:hover { background: #fff0f3; }
+.screen-export button:focus-visible { outline: 3px solid #a32346; outline-offset: 2px; }
+.screen-export button:disabled { color: #836e72; border-color: #d7bdc3; cursor: not-allowed; }
+
 .wordcloud-container {
   flex: 1;
   display: flex;
